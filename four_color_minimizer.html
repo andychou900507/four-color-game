@@ -1,0 +1,276 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>四色省分挑戰 Four-Color Minimizer</title>
+<style>
+  :root{
+    --yellow:#ffd800;
+    --green:#6cc36c;
+    --purple:#7b3fa1;
+    --orange:#ff8c42;
+    --empty:#f5f5f5;
+  }
+  body{font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", Arial, sans-serif;
+       margin: 0; padding: 16px; background:#fafafa; color:#222;}
+  h1{font-size:20px;margin:0 0 12px}
+  .wrap{display:flex; gap:24px; align-items:flex-start; flex-wrap:wrap}
+  .panel{background:white; border-radius:14px; box-shadow:0 6px 24px rgba(0,0,0,.08);
+         padding:16px}
+  #grid{display:grid; grid-template-columns: repeat(8, 48px); grid-auto-rows:48px; gap:2px; user-select:none}
+  .cell{width:48px;height:48px;background:var(--empty); border-radius:8px;
+        border:2px solid #2222; display:flex; align-items:center; justify-content:center;
+        cursor:pointer; transition:transform .05s ease}
+  .cell:active{transform: scale(.98)}
+  .illegal{outline:3px solid #ef4444; outline-offset: -3px;}
+  .toolbar{display:flex; gap:8px; flex-wrap:wrap; margin:8px 0}
+  button{padding:10px 12px; border:none; border-radius:10px; background:#111; color:white; cursor:pointer}
+  button.secondary{background:#e7e7e7; color:#222}
+  .badge{display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:#111; color:#fff; font-weight:700}
+  .scoreline{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+  .legend{display:flex; gap:10px; flex-wrap:wrap; margin-top:8px}
+  .chip{display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; border:1px solid #ddd; background:#fff}
+  .swatch{width:18px;height:18px;border-radius:6px;border:2px solid #0002}
+  .ok{color:#10b981;font-weight:700}
+  .bad{color:#ef4444;font-weight:700}
+  .muted{opacity:.7}
+  .footer{margin-top:8px; font-size:12px; color:#555}
+  .hint{font-size:13px; color:#555}
+</style>
+</head>
+<body>
+  <h1>🎮 四色省分挑戰（Four‑Color Minimizer）</h1>
+  <div class="wrap">
+    <div class="panel">
+      <div id="grid" aria-label="8x8 grid board"></div>
+      <div class="toolbar">
+        <button id="clearBtn">清除顏色</button>
+        <button id="randBtn" class="secondary">隨機著色</button>
+        <button id="copyBtn" class="secondary">複製目前配置</button>
+        <button id="pasteBtn" class="secondary">貼上配置</button>
+        <button id="saveBtn" class="secondary">儲存最佳分數</button>
+      </div>
+      <div class="scoreline">
+        <span class="badge">當前分數：<span id="score">0</span></span>
+        <span id="validity" class="ok">✔ 合法</span>
+        <span class="muted">（相鄰不可同色；目標：分數越低越好）</span>
+      </div>
+      <div class="legend">
+        <span class="chip"><span class="swatch" style="background:var(--yellow)"></span> 黃=1</span>
+        <span class="chip"><span class="swatch" style="background:var(--green)"></span> 綠=2</span>
+        <span class="chip"><span class="swatch" style="background:var(--purple)"></span> 紫=3</span>
+        <span class="chip"><span class="swatch" style="background:var(--orange)"></span> 橘=4</span>
+        <span class="chip"><span class="swatch" style="background:var(--empty)"></span> 清空=0</span>
+      </div>
+      <div class="hint">提示：點擊格子切換顏色；<b>右鍵</b>可清空；手機長按也可清空。</div>
+      <div class="footer">版本 1.0（離線單檔即可玩）</div>
+    </div>
+
+    <div class="panel" style="max-width:360px">
+      <h3 style="margin:0 0 8px">說明</h3>
+      <ol>
+        <li>棋盤為 8×8，共 64 格，<b>所有格互相連通</b>（四向相鄰）。</li>
+        <li>相鄰格不可同色；不合法時會以紅框標示，並顯示「違規數」。</li>
+        <li>分數為各格顏色權重的總和：黃1、綠2、紫3、橘4，清空0。</li>
+        <li>可使用「複製／貼上配置」分享關卡解或比賽成績。</li>
+        <li>「儲存最佳分數」會將你當前最低分存到同一裝置的瀏覽器。</li>
+      </ol>
+      <div class="chip">最佳分數（本地）：<b id="best">—</b></div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const N = 8;
+  const colors = ["empty","yellow","green","purple","orange"];
+  const weights = { empty:0, yellow:1, green:2, purple:3, orange:4 };
+  const colorCSS = {
+    empty: "var(--empty)",
+    yellow: "var(--yellow)",
+    green: "var(--green)",
+    purple: "var(--purple)",
+    orange: "var(--orange)",
+  };
+  const gridEl = document.getElementById("grid");
+  const scoreEl = document.getElementById("score");
+  const validityEl = document.getElementById("validity");
+  const bestEl = document.getElementById("best");
+  const clearBtn = document.getElementById("clearBtn");
+  const randBtn = document.getElementById("randBtn");
+  const copyBtn = document.getElementById("copyBtn");
+  const pasteBtn = document.getElementById("pasteBtn");
+  const saveBtn = document.getElementById("saveBtn");
+
+  // state
+  const board = Array.from({length:N}, () => Array(N).fill("empty"));
+
+  function idxNextColor(name){
+    const i = colors.indexOf(name);
+    return colors[(i+1) % colors.length];
+  }
+
+  function render(){
+    // build grid once
+    if(!gridEl.hasChildNodes()){
+      for(let r=0;r<N;r++){
+        for(let c=0;c<N;c++){
+          const div = document.createElement("div");
+          div.className = "cell";
+          div.dataset.r = r;
+          div.dataset.c = c;
+          div.title = `(${r+1},${c+1})`;
+          div.addEventListener("click",(e)=>{
+            e.preventDefault();
+            const rr = +div.dataset.r, cc = +div.dataset.c;
+            board[rr][cc] = idxNextColor(board[rr][cc]);
+            paint(div, board[rr][cc]);
+            recalc();
+          });
+          // right click to clear
+          div.addEventListener("contextmenu", (e)=>{
+            e.preventDefault();
+            const rr = +div.dataset.r, cc = +div.dataset.c;
+            board[rr][cc] = "empty";
+            paint(div, "empty");
+            recalc();
+          });
+          gridEl.appendChild(div);
+        }
+      }
+    }
+    // paint
+    const cells = gridEl.children;
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const k = r*N + c;
+        paint(cells[k], board[r][c]);
+      }
+    }
+    recalc();
+  }
+
+  function paint(cell, name){
+    cell.style.background = colorCSS[name];
+  }
+
+  function neighbors(r,c){
+    const acc=[];
+    if(r>0) acc.push([r-1,c]);
+    if(r<N-1) acc.push([r+1,c]);
+    if(c>0) acc.push([r,c-1]);
+    if(c<N-1) acc.push([r,c+1]);
+    return acc;
+  }
+
+  function recalc(){
+    // score
+    let s=0;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) s += weights[board[r][c]];
+    scoreEl.textContent = s;
+    // validity
+    // clear illegal flags
+    for(const el of gridEl.children) el.classList.remove("illegal");
+    let badPairs=0;
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const me = board[r][c];
+        for(const [nr,nc] of neighbors(r,c)){
+          if(nr<r || (nr===r && nc<=c)) continue; // check each pair once
+          if(me!=="empty" && me === board[nr][nc]){
+            badPairs++;
+            const a = gridEl.children[r*N+c];
+            const b = gridEl.children[nr*N+nc];
+            a.classList.add("illegal");
+            b.classList.add("illegal");
+          }
+        }
+      }
+    }
+    if(badPairs===0){
+      validityEl.className="ok"; validityEl.textContent="✔ 合法";
+    }else{
+      validityEl.className="bad"; validityEl.textContent=`✖ 違規數：${badPairs}`;
+    }
+  }
+
+  function clearBoard(){
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) board[r][c]="empty";
+    render();
+  }
+
+  function randomize(){
+    // Greedy random 4-coloring with low-score bias
+    const order = [];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) order.push([r,c]);
+    // shuffle
+    for(let i=order.length-1;i>0;i--){ const j=(Math.random()* (i+1))|0; [order[i],order[j]]=[order[j],order[i]]; }
+    for(const [r,c] of order){
+      const used = new Set(neighbors(r,c).map(([nr,nc])=>board[nr][nc]));
+      // choose the lowest-weight color not used; fallback random
+      const pref = ["yellow","green","purple","orange"];
+      const pick = pref.find(x=>!used.has(x)) || pref[(Math.random()*pref.length)|0];
+      board[r][c]=pick;
+    }
+    render();
+  }
+
+  function toCode(){
+    // encode board into a compact string
+    const map = {empty:"0", yellow:"1", green:"2", purple:"3", orange:"4"};
+    return board.flat().map(x=>map[x]).join("");
+  }
+  function fromCode(code){
+    if(!/^[0-4]{64}$/.test(code)) return false;
+    const rev = ["empty","yellow","green","purple","orange"];
+    for(let i=0;i<64;i++){
+      const r = (i/8)|0, c = i%8;
+      board[r][c] = rev[+code[i]];
+    }
+    render();
+    return true;
+  }
+
+  // buttons
+  clearBtn.onclick = clearBoard;
+  randBtn.onclick = randomize;
+  copyBtn.onclick = async ()=>{
+    const code = toCode();
+    await navigator.clipboard.writeText(code);
+    alert("已複製配置代碼（64位數字串）。\n貼給朋友就能重現你的棋盤。");
+  };
+  pasteBtn.onclick = async ()=>{
+    const text = prompt("貼上 64 位數字串（0..4）：");
+    if(text && fromCode(text.trim())){
+      alert("載入成功！");
+    }else{
+      alert("代碼格式不正確。");
+    }
+  };
+  saveBtn.onclick = ()=>{
+    const key="fourColorMinimizer_best";
+    const cur = +scoreEl.textContent;
+    const prev = localStorage.getItem(key);
+    if(!prev || cur < +prev){
+      localStorage.setItem(key, String(cur));
+      updateBest();
+      alert("已儲存為目前裝置上的最佳分數！");
+    }else{
+      alert("當前分數未優於已儲存的最佳分數。");
+    }
+  };
+
+  function updateBest(){
+    const key="fourColorMinimizer_best";
+    const v = localStorage.getItem(key);
+    bestEl.textContent = v ? v : "—";
+  }
+
+  // init
+  render();
+  updateBest();
+})();
+</script>
+</body>
+</html>
